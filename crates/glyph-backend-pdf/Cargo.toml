@@ -1,0 +1,14 @@
+[package]
+name = "glyph-backend-pdf"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/HenriqueZapellaRocha/glyph"
+
+[dependencies]
+glyph-core = { path = "../glyph-core" }
+printpdf = { version = "0.14", default-features = false, features = ["png"] }
+inventory = "0.3"
+
+[dev-dependencies]
+png = "0.18"

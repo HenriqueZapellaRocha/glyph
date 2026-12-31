@@ -1,0 +1,20 @@
+[package]
+name = "glyph-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/HenriqueZapellaRocha/glyph"
+
+[[bin]]
+name = "glyph"
+path = "src/main.rs"
+
+[dependencies]
+glyph-core = { path = "../glyph-core" }
+glyph-backend-zpl = { path = "../glyph-backend-zpl" }
+glyph-backend-pdf = { path = "../glyph-backend-pdf" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+png = "0.18"

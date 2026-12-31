@@ -1,0 +1,8 @@
+[workspace]
+members = [
+    "crates/glyph-core",
+    "crates/glyph-backend-zpl",
+    "crates/glyph-backend-pdf",
+    "crates/glyph-cli",
+]
+resolver = "3"
