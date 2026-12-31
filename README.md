@@ -13,7 +13,30 @@ Glyph compiles a positioned document from its JSON intermediate representation i
 
 Backends depend on `glyph-core` and register themselves with `inventory`. The CLI links the official backends and selects one by its registered format name. The engine receives only a `Backend` implementation.
 
-See [Glyph architecture](ARCHITECTURE.md) for the data-flow diagram, the frontend and backend boundaries, and guides to adding new formats.
+## Architecture
+
+Glyph uses a positioned document as its intermediate representation (IR). A frontend resolves a source format into this document; the engine validates it; a backend renders it into an output format.
+
+```mermaid
+flowchart LR
+    source["Source format: HTML, ZPL, etc."] --> frontend["Frontend: parse and resolve layout (planned)"]
+    frontend --> ir["Glyph IR: Document"]
+    json["Glyph JSON"] --> cli["glyph-cli: read JSON and assets"]
+    cli --> ir
+    ir --> engine["Engine::compile: validate"]
+    assets["PNG image bytes"] --> engine
+    cli --> registry["backend_for(format)"]
+    registry --> backend["Backend::render"]
+    engine --> backend
+    backend --> output["PDF, ZPL, or another format"]
+```
+
+- A **frontend** reads an input format and resolves its coordinates, layout, layers, and images into the Glyph IR. No source-format frontend is implemented yet; the CLI currently reads Glyph JSON directly.
+- The **IR** describes a millimeter canvas with positioned objects and ordered layers. It does not contain HTML or ZPL commands.
+- The **engine** validates shared document rules and calls a backend supplied by the application. It does not choose the output format.
+- A **backend** converts the validated document into output bytes. PDF and ZPL are separate implementations; the CLI selects a linked backend by format name.
+
+To add a backend, implement `Backend::render` in a new crate, register it if the CLI should select it by name, and link that crate into the CLI. To add a frontend, convert the source format into a `Document` and supply any PNG assets, then serialize Glyph JSON or call the engine from Rust. See the [architecture and extension guide](ARCHITECTURE.md) for the contracts and steps.
 
 ## Example: Wayfinder field card
 
