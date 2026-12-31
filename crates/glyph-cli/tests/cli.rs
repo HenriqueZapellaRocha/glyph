@@ -190,3 +190,72 @@ fn documented_wayfinder_example_matches_both_outputs() {
         );
     }
 }
+
+#[test]
+fn zpl_frontend_renders_pdf_and_rejects_unknown_commands() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let input = root.join("docs/wayfinder.zpl");
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let output = directory.path().join("converted.pdf");
+    let result = Command::new(env!("CARGO_BIN_EXE_glyph"))
+        .arg(&input)
+        .args(["--from", "zpl", "--to", "pdf", "--output"])
+        .arg(&output)
+        .output()
+        .expect("start glyph CLI");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        fs::read(&output)
+            .expect("converted PDF")
+            .starts_with(b"%PDF-")
+    );
+
+    let invalid = directory.path().join("invalid.zpl");
+    fs::write(&invalid, "^XA^PW80^LL80^ZZ^XZ").expect("write invalid ZPL");
+    fs::remove_file(&output).expect("remove successful output");
+    let result = Command::new(env!("CARGO_BIN_EXE_glyph"))
+        .arg(&invalid)
+        .args(["--from", "zpl", "--to", "pdf", "--output"])
+        .arg(&output)
+        .output()
+        .expect("start glyph CLI");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("^ZZ"));
+    assert!(!output.exists());
+}
+
+#[test]
+fn zpl_input_density_controls_millimeter_conversion() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("small.zpl");
+    let output = directory.path().join("small-out.zpl");
+    fs::write(&input, "^XA^PW80^LL80^XZ").expect("write ZPL");
+    let result = Command::new(env!("CARGO_BIN_EXE_glyph"))
+        .arg(&input)
+        .args([
+            "--from",
+            "zpl",
+            "--dots-per-mm",
+            "16",
+            "--to",
+            "zpl",
+            "--output",
+        ])
+        .arg(&output)
+        .output()
+        .expect("start glyph CLI");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        fs::read_to_string(output)
+            .expect("ZPL output")
+            .contains("^PW40\n^LL40\n")
+    );
+}

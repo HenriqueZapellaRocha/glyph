@@ -2,7 +2,7 @@
 
 ![Glyph logo in orange on a beige background](docs/glyph-logo.png)
 
-Glyph compiles a positioned document from its JSON intermediate representation into an output format supplied by a backend.
+Glyph converts supported inputs into a positioned intermediate representation and renders that document through independent backends.
 
 ## Workspace
 
@@ -11,7 +11,8 @@ Glyph compiles a positioned document from its JSON intermediate representation i
 | `glyph-core` | Glyph IR, shared validation, backend contract and registration |
 | `glyph-backend-zpl` | ZPL output |
 | `glyph-backend-pdf` | PDF output |
-| `glyph-cli` | JSON input, image assets, format selection and file output |
+| `glyph-frontend-zpl` | ZPL input and conversion to Glyph IR |
+| `glyph-cli` | JSON or ZPL input, image assets, format selection and file output |
 
 Backends depend on `glyph-core` and register themselves with `inventory`. The CLI links the official backends and selects one by its registered format name. The engine receives only a `Backend` implementation.
 
@@ -21,8 +22,11 @@ Glyph turns a positioned document into output bytes. The shared representation i
 
 ```mermaid
 flowchart LR
-    source["HTML, ZPL, or another source"] --> frontend["Frontend: parse and resolve layout"]
+    zpl["ZPL input"] --> cli
+    cli --> frontend["glyph-frontend-zpl: parse ZPL"]
     frontend --> ir["Glyph IR: Document"]
+    future["HTML or another source"] --> planned["Future frontend: resolve layout"]
+    planned --> ir
     json["Glyph JSON"] --> cli["glyph-cli: deserialize JSON"]
     cli --> ir
     assets["PNG image assets"] --> engine["Engine::compile: validate document and assets"]
@@ -39,12 +43,12 @@ The arrows from the CLI show the current executable path. A Rust application can
 
 | Component | Responsibility |
 | --- | --- |
-| Frontend | Interpret a source format, resolve its layout, and produce a Glyph `Document` plus any image assets. This is an extension point, not a crate or trait implemented in the workspace yet. |
+| Frontend | Interpret a source format and produce a Glyph `Document` plus any image assets. `glyph-frontend-zpl` implements this for a supported ZPL subset; there is no shared frontend trait yet. |
 | Glyph IR (`glyph-core`) | Define the format-independent document: a millimeter canvas, ordered layers, and positioned rectangles, lines, text, images, and barcodes. |
 | Engine (`glyph-core`) | Validate shared IR invariants and supplied PNG assets, then pass a `ValidatedDocument` to the selected backend. It does not select output formats. |
 | Backend | Implement `Backend::render` to turn a validated document into bytes for one output format. It owns format-specific conversions and can reject features it cannot represent. |
 | Registry (`glyph-core`) | Find a backend by format name among crates linked into an application. This is a convenience for applications such as the CLI. |
-| `glyph-cli` | Read Glyph JSON and PNG assets, select a linked backend with `--to`, call the engine, and write the result. |
+| `glyph-cli` | Read Glyph JSON or ZPL and PNG assets, select a linked backend with `--to`, call the engine, and write the result. |
 
 The IR is a **document IR**, not a layout engine. A frontend must resolve source-specific concepts such as CSS layout, printer commands, or page coordinates before creating objects. The engine checks the resulting document; it does not decide where objects belong. Coordinates and dimensions are in millimeters. Layers draw from back to front in `layers` order, and objects in the same layer draw in `objects` order. An image object's `asset` is an ID; the PNG bytes are supplied separately through `ImageAssets`.
 
@@ -97,11 +101,11 @@ If the caller already has a backend instance, registration is optional: pass `&S
 
 ### What a frontend does
 
-A frontend is an input adapter. It reads a source format and produces a Glyph `Document`, optionally with `ImageAssets`. For example, a future HTML frontend could calculate final positions, convert them to millimeters, and create `Text` and `Rectangle` objects. A ZPL frontend could interpret supported commands and produce the same IR. Neither frontend needs to know how PDF or ZPL output is generated.
+A frontend is an input adapter. It reads a source format and produces a Glyph `Document`, optionally with `ImageAssets`. The ZPL frontend converts supported printer commands and bitmap graphics into positioned objects and PNG assets. A future HTML frontend could calculate final positions, convert them to millimeters, and create the same IR types. Neither frontend needs to know how PDF or ZPL output is generated.
 
 The same format can have both a frontend and a backend: one reads it into the IR, while the other writes it from the IR. They are independent implementations.
 
-There is currently **no frontend trait or source-format parser** in the workspace. The CLI accepts Glyph JSON directly through Serde; JSON deserialization is the present input path, not an HTML or ZPL frontend.
+The CLI reads Glyph JSON directly through Serde by default. With `--from zpl`, it uses `glyph-frontend-zpl`. A Rust caller can use `ZplFrontend::parse` directly; no shared frontend trait is required.
 
 #### Add a frontend
 
@@ -307,6 +311,18 @@ cargo run -p glyph-cli -- label.json --to pdf --output label.pdf --asset compass
 ![Wayfinder PDF preview](docs/wayfinder-preview.png)
 
 The embedded Archivo Narrow Bold font is an open substitute for the Zebra font. Exact glyph shapes can differ between the two outputs. Barcodes and PDF justified text currently return explicit errors, so they are outside this working example.
+
+## Read ZPL into Glyph
+
+The CLI accepts ZPL input with `--from zpl`. This converts supported commands into the Glyph IR before invoking the selected backend. For example, convert the ZPL output above into a PDF:
+
+```sh
+cargo run -p glyph-cli -- docs/wayfinder.zpl --from zpl --to pdf --output converted.pdf
+```
+
+Input coordinates use 8 dots per millimeter by default. For another printer density, pass `--dots-per-mm <number>` with `--from zpl`. The frontend creates PNG assets from uncompressed hexadecimal `^GFA` fields, so this command does not need `--asset` for graphics embedded in the ZPL.
+
+The initial parser accepts `^XA`, `^XZ`, `^PW`, `^LL`, `^CI28`, `^FO`, `^FT`, `^GB`, `^A0`, `^FB`, `^FR`, `^FH_`, `^FD`, `^FS`, and uncompressed `^GFA`. It also accepts `^FX` comments and the printer settings `^MMT`, `^PQ` for one copy, `^LH0,0`, `^LT0`, and `^LS0`. Other commands return an error. ZPL objects become a single IR layer in source order; source layers and the exact original font cannot be recovered from printer commands. `^FR` is supported only for unrotated top-left text over a preceding black rectangle that covers the field; other reverse-print layouts return an error because the IR cannot reproduce their effect yet.
 
 ## Current format support
 

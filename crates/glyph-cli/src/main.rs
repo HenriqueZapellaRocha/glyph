@@ -7,6 +7,7 @@ use glyph_backend_zpl as _;
 use glyph_core::engine::{Engine, ImageAssets};
 use glyph_core::ir::Document;
 use glyph_core::registry::backend_for;
+use glyph_frontend_zpl::ZplFrontend;
 
 fn main() {
     if let Err(error) = run() {
@@ -18,8 +19,10 @@ fn main() {
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let input = args.next().ok_or_else(|| {
-        usage_error("usage: glyph <input.json> --to <zpl|pdf> --output <file> [--asset <id=path>]")
+        usage_error("usage: glyph <input> [--from <json|zpl>] --to <zpl|pdf> --output <file> [--asset <id=path>] [--dots-per-mm <number>]")
     })?;
+    let mut input_format = "json".to_owned();
+    let mut input_density = None;
     let mut format = None;
     let mut output = None;
     let mut images = ImageAssets::new();
@@ -29,8 +32,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             .next()
             .ok_or_else(|| usage_error(format!("missing value for {option}")))?;
         match option.as_str() {
+            "--from" => input_format = value,
             "--to" => format = Some(value),
             "--output" => output = Some(value),
+            "--dots-per-mm" => {
+                input_density = Some(
+                    value
+                        .parse::<f64>()
+                        .map_err(|_| usage_error("invalid --dots-per-mm value"))?,
+                );
+            }
             "--asset" => {
                 let (id, path) = value
                     .split_once('=')
@@ -46,8 +57,25 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let format = format.ok_or_else(|| usage_error("missing --to format"))?;
     let output = output.ok_or_else(|| usage_error("missing --output file"))?;
-    let json = fs::read(&input)?;
-    let document: Document = serde_json::from_slice(&json)?;
+    let input_bytes = fs::read(&input)?;
+    let (document, extracted_images): (Document, ImageAssets) = match input_format.as_str() {
+        "json" => {
+            if input_density.is_some() {
+                return Err(usage_error("--dots-per-mm requires --from zpl").into());
+            }
+            (serde_json::from_slice(&input_bytes)?, ImageAssets::new())
+        }
+        "zpl" => ZplFrontend {
+            dots_per_mm: input_density.unwrap_or(8.0),
+        }
+        .parse(std::str::from_utf8(&input_bytes)?)?,
+        other => return Err(usage_error(format!("unknown input format: {other}")).into()),
+    };
+    for (id, bytes) in extracted_images {
+        if images.insert(id.clone(), bytes).is_some() {
+            return Err(usage_error(format!("duplicate image asset: {id}")).into());
+        }
+    }
     let backend = backend_for(&format)?;
     let bytes = Engine.compile(document, &images, backend.as_ref())?;
     fs::write(output, bytes)?;

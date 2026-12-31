@@ -346,6 +346,7 @@ dependencies = [
  "glyph-backend-pdf",
  "glyph-backend-zpl",
  "glyph-core",
+ "glyph-frontend-zpl",
  "png",
  "serde_json",
  "tempfile",
@@ -358,6 +359,14 @@ dependencies = [
  "inventory",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "glyph-frontend-zpl"
+version = "0.1.0"
+dependencies = [
+ "glyph-core",
+ "png",
 ]
 
 [[package]]
