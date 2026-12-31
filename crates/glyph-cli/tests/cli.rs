@@ -152,7 +152,7 @@ fn png_asset_reaches_pdf_backend_and_missing_asset_fails() {
 fn documented_wayfinder_example_matches_both_outputs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let input = root.join("label.json");
-    let documentation = fs::read_to_string(root.join("EXAMPLES.md")).expect("example document");
+    let documentation = fs::read_to_string(root.join("README.md")).expect("example document");
     let json = documentation
         .split_once("```json\n")
         .and_then(|(_, tail)| tail.split_once("\n```"))

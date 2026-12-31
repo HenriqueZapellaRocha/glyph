@@ -13,45 +13,298 @@ Glyph compiles a positioned document from its JSON intermediate representation i
 
 Backends depend on `glyph-core` and register themselves with `inventory`. The CLI links the official backends and selects one by its registered format name. The engine receives only a `Backend` implementation.
 
-## Architecture
+## Glyph architecture
 
-Glyph uses a positioned document as its intermediate representation (IR). A frontend resolves a source format into this document; the engine validates it; a backend renders it into an output format.
+Glyph turns a positioned document into output bytes. The shared representation is the **Glyph IR** (`glyph_core::ir::Document`), which can be serialized as JSON. It describes the final canvas and objects without requiring the engine to understand the format they came from or the format they will become.
 
 ```mermaid
 flowchart LR
-    source["Source format: HTML, ZPL, etc."] --> frontend["Frontend: parse and resolve layout (planned)"]
+    source["HTML, ZPL, or another source"] --> frontend["Frontend: parse and resolve layout"]
     frontend --> ir["Glyph IR: Document"]
-    json["Glyph JSON"] --> cli["glyph-cli: read JSON and assets"]
+    json["Glyph JSON"] --> cli["glyph-cli: deserialize JSON"]
     cli --> ir
-    ir --> engine["Engine::compile: validate"]
-    assets["PNG image bytes"] --> engine
-    cli --> registry["backend_for(format)"]
-    registry --> backend["Backend::render"]
+    assets["PNG image assets"] --> engine["Engine::compile: validate document and assets"]
+    ir --> engine
+    cli --> lookup["backend_for(format): select linked backend"]
+    lookup --> backend["Backend::render"]
     engine --> backend
-    backend --> output["PDF, ZPL, or another format"]
+    backend --> output["PDF, ZPL, or another output"]
 ```
 
-- A **frontend** reads an input format and resolves its coordinates, layout, layers, and images into the Glyph IR. No source-format frontend is implemented yet; the CLI currently reads Glyph JSON directly.
-- The **IR** describes a millimeter canvas with positioned objects and ordered layers. It does not contain HTML or ZPL commands.
-- The **engine** validates shared document rules and calls a backend supplied by the application. It does not choose the output format.
-- A **backend** converts the validated document into output bytes. PDF and ZPL are separate implementations; the CLI selects a linked backend by format name.
+The arrows from the CLI show the current executable path. A Rust application can also construct a `Document`, choose a backend instance, and call `Engine::compile` directly; it does not need the CLI or the registry.
 
-To add a backend, implement `Backend::render` in a new crate, register it if the CLI should select it by name, and link that crate into the CLI. To add a frontend, convert the source format into a `Document` and supply any PNG assets, then serialize Glyph JSON or call the engine from Rust. See the [architecture and extension guide](ARCHITECTURE.md) for the contracts and steps.
+### Components and boundaries
+
+| Component | Responsibility |
+| --- | --- |
+| Frontend | Interpret a source format, resolve its layout, and produce a Glyph `Document` plus any image assets. This is an extension point, not a crate or trait implemented in the workspace yet. |
+| Glyph IR (`glyph-core`) | Define the format-independent document: a millimeter canvas, ordered layers, and positioned rectangles, lines, text, images, and barcodes. |
+| Engine (`glyph-core`) | Validate shared IR invariants and supplied PNG assets, then pass a `ValidatedDocument` to the selected backend. It does not select output formats. |
+| Backend | Implement `Backend::render` to turn a validated document into bytes for one output format. It owns format-specific conversions and can reject features it cannot represent. |
+| Registry (`glyph-core`) | Find a backend by format name among crates linked into an application. This is a convenience for applications such as the CLI. |
+| `glyph-cli` | Read Glyph JSON and PNG assets, select a linked backend with `--to`, call the engine, and write the result. |
+
+The IR is a **document IR**, not a layout engine. A frontend must resolve source-specific concepts such as CSS layout, printer commands, or page coordinates before creating objects. The engine checks the resulting document; it does not decide where objects belong. Coordinates and dimensions are in millimeters. Layers draw from back to front in `layers` order, and objects in the same layer draw in `objects` order. An image object's `asset` is an ID; the PNG bytes are supplied separately through `ImageAssets`.
+
+The IR's `version` field currently accepts `1`. Its object enum includes barcodes, but the current PDF and ZPL backends return an error for them. Shared validation does not imply that every backend supports every object or style. See [current format support](#current-format-support).
+
+### What a backend does
+
+A backend is an output adapter. It receives an already validated document and emits bytes in its own format. For example, `glyph-backend-zpl` converts millimeters to printer dots and PNGs to monochrome `^GFA` graphics; `glyph-backend-pdf` builds PDF drawing operations and embeds an optional font. The engine knows only this contract:
+
+```rust
+pub trait Backend {
+    fn render(&self, document: &ValidatedDocument) -> Result<Vec<u8>, BackendError>;
+}
+```
+
+The application chooses the backend. `Engine::compile(document, &images, backend)` calls shared validation, then invokes `backend.render(&validated_document)`. Format-specific limitations and errors belong in the backend.
+
+Registry lookup discovers backends linked when the application is built; it does not load crates dynamically at runtime.
+
+#### Add a backend
+
+1. Create a crate such as `crates/glyph-backend-svg`, add it to the workspace, and depend on `glyph-core`. Add `inventory = "0.3"` if the application should select it by name.
+2. Implement `glyph_core::engine::Backend`. Iterate through `scene.layers()` and `scene.objects_in_layer(layer)` to preserve drawing order. Use `scene.document()` for the canvas and `scene.image_bytes(image)` for supplied PNG data. Return `BackendError` for unsupported features or failed conversion.
+3. Register a factory if you want lookup by format name. This is a skeleton; replace `todo!()` with the format's rendering logic:
+
+   ```rust
+   use glyph_core::engine::{Backend, BackendError, ValidatedDocument};
+
+   pub struct SvgBackend;
+
+   impl Backend for SvgBackend {
+       fn render(&self, scene: &ValidatedDocument<'_>) -> Result<Vec<u8>, BackendError> {
+           // Convert scene into SVG and return its UTF-8 bytes.
+           todo!()
+       }
+   }
+
+   inventory::submit! {
+       glyph_core::registry::BackendRegistration {
+           format: "svg",
+           create: || Box::new(SvgBackend),
+       }
+   }
+   ```
+
+4. Link the new crate in the executable that needs it, for example with `use glyph_backend_svg as _;` in `glyph-cli`, and add the crate to that executable's dependencies. A registry entry in an unlinked crate is unavailable at runtime. The CLI currently links only PDF and ZPL; its usage text also needs updating if you add a format there.
+5. Add tests for drawing order, unit conversion, images, unsupported features, and the executable's format lookup. The [existing backends](crates/) show how they handle these cases.
+
+If the caller already has a backend instance, registration is optional: pass `&SvgBackend` directly to `Engine::compile`.
+
+### What a frontend does
+
+A frontend is an input adapter. It reads a source format and produces a Glyph `Document`, optionally with `ImageAssets`. For example, a future HTML frontend could calculate final positions, convert them to millimeters, and create `Text` and `Rectangle` objects. A ZPL frontend could interpret supported commands and produce the same IR. Neither frontend needs to know how PDF or ZPL output is generated.
+
+The same format can have both a frontend and a backend: one reads it into the IR, while the other writes it from the IR. They are independent implementations.
+
+There is currently **no frontend trait or source-format parser** in the workspace. The CLI accepts Glyph JSON directly through Serde; JSON deserialization is the present input path, not an HTML or ZPL frontend.
+
+#### Add a frontend
+
+1. Put the parser and source-specific layout work in its own crate or application. Convert source coordinates, text layout, drawing order, and image references into the existing IR types in `glyph_core::ir`.
+2. Build a `Document` with `version: 1`, a millimeter `Canvas`, layers, and positioned objects. Give each object an existing layer ID. Supply PNG bytes for every `Image::asset` ID in an `ImageAssets` map.
+3. Choose an integration path: serialize the document as Glyph JSON and invoke the CLI with `--asset id=path`, or call `Engine::compile(document, &images, &backend)` from Rust. The latter also permits a backend selected through `backend_for(format)` if its crate is linked.
+4. Test that source input maps to the intended IR, then test a complete conversion through at least one backend. Treat unsupported source features explicitly instead of silently assigning them an approximate meaning.
+
+Keep source-specific fields and layout rules in the frontend. Add a field to the shared IR only when it expresses a document concept that backends can interpret independently of the source format.
 
 ## Example: Wayfinder field card
 
-The [complete example](EXAMPLES.md) shows the [Glyph IR JSON](label.json), the generated [ZPL](docs/wayfinder.zpl), and the generated [PDF](docs/wayfinder.pdf). It covers the features currently shared by both backends.
+This original monochrome design demonstrates the features that currently render in both the ZPL and PDF backends: ordered layers, filled and outlined rectangles, horizontal and vertical lines, a PNG image, white and black text, all four right-angle text rotations, and text blocks with left, center, and right alignment. It also uses top-left, baseline, and last-line-baseline text origins.
 
-![Wayfinder field card rendered by the PDF backend](docs/wayfinder-preview.png)
+### Glyph IR JSON
 
-Run it from the repository root:
+The complete source is also available as [label.json](label.json). The `compass` asset refers to [compass-mark.png](docs/compass-mark.png).
+
+```json
+{
+  "version": 1,
+  "canvas": { "width": 100, "height": 60, "unit": "mm" },
+  "layers": [
+    { "id": "base" },
+    { "id": "art" },
+    { "id": "copy" },
+    { "id": "details" }
+  ],
+  "objects": [
+    {
+      "type": "rectangle",
+      "layer": "base",
+      "x": 0, "y": 0, "width": 100, "height": 15,
+      "fill": "#000000"
+    },
+    {
+      "type": "rectangle",
+      "layer": "base",
+      "x": 4, "y": 18, "width": 92, "height": 38,
+      "stroke": { "color": "#000000", "width": 0.5 }
+    },
+    {
+      "type": "rectangle",
+      "layer": "base",
+      "x": 6, "y": 20, "width": 26, "height": 27,
+      "fill": "#FFFFFF",
+      "stroke": { "color": "#000000", "width": 0.35 }
+    },
+    {
+      "type": "line",
+      "layer": "base",
+      "x1": 36, "y1": 20, "x2": 36, "y2": 54,
+      "stroke": { "color": "#000000", "width": 0.4 }
+    },
+    {
+      "type": "line",
+      "layer": "base",
+      "x1": 42, "y1": 30, "x2": 91, "y2": 30,
+      "stroke": { "color": "#000000", "width": 0.35 }
+    },
+    {
+      "type": "line",
+      "layer": "base",
+      "x1": 42, "y1": 48, "x2": 91, "y2": 48,
+      "stroke": { "color": "#000000", "width": 0.35 }
+    },
+    {
+      "type": "image",
+      "layer": "art",
+      "x": 8, "y": 22, "width": 22, "height": 22,
+      "asset": "compass"
+    },
+    {
+      "type": "text",
+      "layer": "copy",
+      "x": 7, "y": 3, "width": 86, "height": 7,
+      "value": "WAYFINDER / 07", "fontSize": 5.5, "color": "#FFFFFF",
+      "layout": {
+        "origin": "top_left", "rotationDegrees": 0,
+        "fontFace": "sans_bold_condensed"
+      }
+    },
+    {
+      "type": "text",
+      "layer": "copy",
+      "x": 42, "y": 21, "width": 49, "height": 6,
+      "value": "FIELD CARD", "fontSize": 4.8, "color": "#000000",
+      "layout": {
+        "origin": "top_left", "rotationDegrees": 0,
+        "fontFace": "sans_bold_condensed", "fontWidth": 4.4,
+        "block": { "maxLines": 1, "lineSpacing": 0, "align": "center" }
+      }
+    },
+    {
+      "type": "text",
+      "layer": "copy",
+      "x": 42, "y": 33, "width": 49, "height": 5,
+      "value": "MONO / 203 DPI", "fontSize": 3.4, "color": "#000000",
+      "layout": {
+        "origin": "top_left", "rotationDegrees": 0,
+        "fontFace": "sans_bold_condensed",
+        "block": { "maxLines": 1, "lineSpacing": 0, "align": "left" }
+      }
+    },
+    {
+      "type": "text",
+      "layer": "copy",
+      "x": 42, "y": 45, "width": 25, "height": 4,
+      "value": "SERIES\n07", "fontSize": 3, "color": "#000000",
+      "layout": {
+        "origin": "last_line_baseline", "rotationDegrees": 0,
+        "fontFace": "sans_bold_condensed",
+        "block": { "maxLines": 2, "lineSpacing": 0.5, "align": "left" }
+      }
+    },
+    {
+      "type": "text",
+      "layer": "copy",
+      "x": 68, "y": 40, "width": 23, "height": 4,
+      "value": "PRINT READY", "fontSize": 3, "color": "#000000",
+      "layout": {
+        "origin": "top_left", "rotationDegrees": 0,
+        "fontFace": "sans_bold_condensed",
+        "block": { "maxLines": 1, "lineSpacing": 0, "align": "right" }
+      }
+    },
+    {
+      "type": "text",
+      "layer": "details",
+      "x": 42, "y": 51, "width": 35, "height": 3,
+      "value": "GLYPH IR / V1", "fontSize": 2.7, "color": "#000000"
+    },
+    {
+      "type": "text",
+      "layer": "details",
+      "x": 31, "y": 43, "width": 17, "height": 2.5,
+      "value": "NORTH", "fontSize": 2.5, "color": "#000000",
+      "layout": {
+        "origin": "baseline", "rotationDegrees": 270,
+        "fontFace": "sans_bold_condensed"
+      }
+    },
+    {
+      "type": "text",
+      "layer": "details",
+      "x": 11, "y": 44, "width": 3, "height": 2.5,
+      "value": "E", "fontSize": 2.5, "color": "#000000",
+      "layout": { "origin": "baseline", "rotationDegrees": 90 }
+    },
+    {
+      "type": "text",
+      "layer": "details",
+      "x": 25, "y": 44, "width": 3, "height": 2.5,
+      "value": "SOUTH", "fontSize": 2.5, "color": "#000000",
+      "layout": { "origin": "baseline", "rotationDegrees": 180 }
+    }
+  ]
+}
+```
+
+### Generate ZPL and PDF
+
+Run these commands from the repository root:
 
 ```sh
 cargo run -p glyph-cli -- label.json --to zpl --output label.zpl --asset compass=docs/compass-mark.png
 cargo run -p glyph-cli -- label.json --to pdf --output label.pdf --asset compass=docs/compass-mark.png
 ```
 
-For other `image` objects, pass each PNG file with `--asset id=path/to/image.png`.
+### ZPL result
+
+[Open the complete generated ZPL](docs/wayfinder.zpl). The excerpt below shortens the bitmap data from `^GFA`; the linked file contains the full printer-ready output.
+
+```zpl
+^XA
+^CI28
+^PW800
+^LL480
+^FO0,0^GB800,120,120,B^FS
+^FO32,144^GB736,304,4,B^FS
+^FO48,160^GB208,216,208,W^FS
+^FO48,160^GB208,216,3,B^FS
+^FO288,160^GB3,272,3,B^FS
+^FO336,240^GB392,3,3,B^FS
+^FO336,384^GB392,3,3,B^FS
+^FO64,176^GFA,...  (bitmap payload; see the complete ZPL file)
+^FO56,24^A0N,44,44^FR^FH_^FD_57_41_59_46_49_4E_44_45_52_20_2F_20_30_37^FS
+^FO336,168^A0N,38,35^FB392,1,0,C,0^FH_^FD_46_49_45_4C_44_20_43_41_52_44^FS
+^FO336,264^A0N,27,27^FB392,1,0,L,0^FH_^FD_4D_4F_4E_4F_20_2F_20_32_30_33_20_44_50_49^FS
+^FT336,360^A0N,24,24^FB200,2,4,L,0^FH_^FD_53_45_52_49_45_53\&_30_37^FS
+^FO544,320^A0N,24,24^FB184,1,0,R,0^FH_^FD_50_52_49_4E_54_20_52_45_41_44_59^FS
+^FO336,408^A0N,22,22^FB280,1,0,L,0^FH_^FD_47_4C_59_50_48_20_49_52_20_2F_20_56_31^FS
+^FT248,344^A0B,20,20^FH_^FD_4E_4F_52_54_48^FS
+^FT88,352^A0R,20,20^FH_^FD_45^FS
+^FT200,352^A0I,20,20^FH_^FD_53_4F_55_54_48^FS
+^XZ
+```
+
+### PDF result
+
+[Open the generated PDF](docs/wayfinder.pdf). The preview below was rendered from that PDF.
+
+![Wayfinder PDF preview](docs/wayfinder-preview.png)
+
+The embedded Archivo Narrow Bold font is an open substitute for the Zebra font. Exact glyph shapes can differ between the two outputs. Barcodes and PDF justified text currently return explicit errors, so they are outside this working example.
 
 ## Current format support
 
