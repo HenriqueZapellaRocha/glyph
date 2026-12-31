@@ -1,5 +1,7 @@
 # Glyph
 
+![Glyph logo in orange on a beige background](docs/glyph-logo.png)
+
 Glyph compiles a positioned document from its JSON intermediate representation into an output format supplied by a backend.
 
 ## Workspace
