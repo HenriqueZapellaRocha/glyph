@@ -33,10 +33,15 @@ impl Backend for ZplBackend {
                         let y = dots(rect.y, self.dots_per_mm)?;
                         let width = dots(rect.width, self.dots_per_mm)?.max(1);
                         let height = dots(rect.height, self.dots_per_mm)?.max(1);
+                        let rounding = rect.corner_radius.map_or(String::new(), |radius| {
+                            let eighths =
+                                (radius * 16.0 / rect.width.min(rect.height)).round() as u8;
+                            format!(",{eighths}")
+                        });
                         if let Some(fill) = &rect.fill {
                             let color = zpl_color(fill)?;
                             output.push_str(&format!(
-                                "^FO{x},{y}^GB{width},{height},{},{color}^FS\n",
+                                "^FO{x},{y}^GB{width},{height},{},{color}{rounding}^FS\n",
                                 width.min(height)
                             ));
                         }
@@ -44,7 +49,7 @@ impl Backend for ZplBackend {
                             let thickness = dots(stroke.width, self.dots_per_mm)?.max(1);
                             let color = zpl_color(&stroke.color)?;
                             output.push_str(&format!(
-                                "^FO{x},{y}^GB{width},{height},{thickness},{color}^FS\n"
+                                "^FO{x},{y}^GB{width},{height},{thickness},{color}{rounding}^FS\n"
                             ));
                         }
                     }

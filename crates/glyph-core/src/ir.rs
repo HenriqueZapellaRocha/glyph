@@ -59,6 +59,13 @@ pub struct Rectangle {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// Radius of each corner in millimeters.
+    #[serde(
+        default,
+        rename = "cornerRadius",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub corner_radius: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

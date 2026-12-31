@@ -11,6 +11,7 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
     let mut finished = false;
     let mut page_width = None;
     let mut page_height = None;
+    let mut default_rotation = 0;
     let mut field: Option<Field> = None;
     let mut objects = Vec::new();
     let mut images = ImageAssets::new();
@@ -42,9 +43,26 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
                 }
             }
             "MM" if argument.trim() == "T" => {}
+            "MT" if matches!(argument.trim(), "T" | "D") => {}
+            "PR" if (1..=14)
+                .contains(&positive(argument.split(',').next().unwrap_or(""), "^PR")?) => {}
             "PQ" if argument.trim().split(',').next() == Some("1") => {}
             "LH" if csv::<2>(argument, "^LH")? == ["0", "0"] => {}
             "LT" | "LS" if argument.trim() == "0" => {}
+            "FW" => {
+                let values: Vec<_> = argument.trim().split(',').map(str::trim).collect();
+                let [orientation, rest @ ..] = values.as_slice() else {
+                    return Err(error("^FW requires an orientation"));
+                };
+                if rest.len() > 1
+                    || rest
+                        .first()
+                        .is_some_and(|value| !matches!(*value, "" | "0"))
+                {
+                    return Err(error("^FW justification is not supported"));
+                }
+                default_rotation = rotation(orientation, "^FW")?;
+            }
             "FX" => {}
             "FO" | "FT" => {
                 if field.is_some() {
@@ -63,7 +81,7 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
                 let [width, height, thickness, rest @ ..] = values.as_slice() else {
                     return Err(error("^GB requires width, height and thickness"));
                 };
-                if rest.len() > 1 {
+                if rest.len() > 2 {
                     return Err(error("^GB has too many arguments"));
                 }
                 let color = match rest.first().copied().unwrap_or("B") {
@@ -71,21 +89,29 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
                     "W" => "#FFFFFF",
                     _ => return Err(error("^GB color must be B or W")),
                 };
+                let rounding = rest
+                    .get(1)
+                    .copied()
+                    .unwrap_or("0")
+                    .parse::<u8>()
+                    .map_err(|_| error("^GB rounding must be between 0 and 8"))?;
+                if rounding > 8 {
+                    return Err(error("^GB rounding must be between 0 and 8"));
+                }
                 current(&mut field, command)?.set_content(Content::Box {
                     width: positive(width, "^GB width")?,
                     height: positive(height, "^GB height")?,
                     thickness: positive(thickness, "^GB thickness")?,
                     color,
+                    rounding,
                 })?;
             }
             "A0" => {
                 let [orientation, height, width] = csv::<3>(argument, "^A0")?;
-                let rotation = match orientation {
-                    "N" => 0,
-                    "R" => 90,
-                    "I" => 180,
-                    "B" => 270,
-                    _ => return Err(error("^A0 orientation must be N, R, I or B")),
+                let rotation = if orientation.is_empty() {
+                    default_rotation
+                } else {
+                    rotation(orientation, "^A0")?
                 };
                 current(&mut field, command)?.font = Some(FontSpec {
                     rotation,
@@ -94,11 +120,20 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
                 });
             }
             "FB" => {
-                let [width, max_lines, spacing, align, hanging] = csv::<5>(argument, "^FB")?;
-                if hanging != "0" {
+                let values: Vec<_> = argument.trim().split(',').map(str::trim).collect();
+                let [width, max_lines, spacing, align, rest @ ..] = values.as_slice() else {
+                    return Err(error(
+                        "^FB requires width, max lines, spacing and alignment",
+                    ));
+                };
+                if rest.len() > 1
+                    || rest
+                        .first()
+                        .is_some_and(|value| !matches!(*value, "" | "0"))
+                {
                     return Err(error("^FB hanging indent is not supported"));
                 }
-                let align = match align {
+                let align = match *align {
                     "L" => TextAlign::Left,
                     "C" => TextAlign::Center,
                     "R" => TextAlign::Right,
@@ -180,9 +215,15 @@ fn next_command<'a>(
     let command = &input[start + 1..start + 3];
     if command == "FX" {
         let end = input[start + 3..]
-            .find("^FS")
-            .ok_or_else(|| error("^FX comment is missing ^FS"))?;
-        *cursor = start + 3 + end + 3;
+            .find('^')
+            .map(|index| start + 3 + index)
+            .unwrap_or(input.len());
+        // ^FS is conventional after ^FX, but another command also ends the comment.
+        *cursor = if input[end..].starts_with("^FS") {
+            end + 3
+        } else {
+            end
+        };
         return Ok(Some((command, "")));
     }
     let end = input[start + 3..]
@@ -222,6 +263,16 @@ fn positive(value: &str, command: &str) -> Result<u32, ZplError> {
         return Err(error(format!("{command} must be positive")));
     }
     Ok(value)
+}
+
+fn rotation(value: &str, command: &str) -> Result<u16, ZplError> {
+    match value {
+        "N" => Ok(0),
+        "R" => Ok(90),
+        "I" => Ok(180),
+        "B" => Ok(270),
+        _ => Err(error(format!("{command} orientation must be N, R, I or B"))),
+    }
 }
 
 fn decode_text(raw: &str, hex_escape: bool) -> Result<String, ZplError> {

@@ -42,12 +42,19 @@ pub(super) fn append_text_ops(
         let angle = angle as f32;
         let radians = angle.to_radians();
         let (direction_x, direction_y) = (radians.cos(), radians.sin());
-        let baseline_y = match layout.origin {
-            TextOrigin::TopLeft => page_height - text.y - text.font_size,
-            TextOrigin::Baseline | TextOrigin::LastLineBaseline => page_height - text.y,
-        };
-        let anchor_x: Pt = mm(text.x)?.into();
-        let anchor_y: Pt = mm(baseline_y)?.into();
+        let mut anchor_x: Pt = mm(text.x)?.into();
+        let mut anchor_y: Pt = mm(page_height - text.y)?.into();
+        if matches!(layout.origin, TextOrigin::TopLeft) {
+            // ZPL font 0 places its baseline at 3/4 of the character-cell height.
+            let offset = if uses_condensed {
+                text.font_size * 0.75
+            } else {
+                text.font_size
+            };
+            let offset: Pt = mm(offset)?.into();
+            anchor_x.0 += direction_y * offset.0;
+            anchor_y.0 -= direction_x * offset.0;
+        }
         let horizontal_scale = layout.font_width.unwrap_or(text.font_size) / text.font_size;
         if layout.font_width.is_some() {
             ops.push(Op::SetHorizontalScaling {

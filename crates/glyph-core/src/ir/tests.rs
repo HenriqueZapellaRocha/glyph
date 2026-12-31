@@ -34,6 +34,18 @@ fn json_uses_explicit_object_types_and_field_names() {
     assert_eq!(output["objects"][1]["fontSize"], 4.0);
     assert_eq!(output["objects"][4]["format"], "code128");
     assert!(output["objects"][0].get("stroke").is_none());
+    assert!(output["objects"][0].get("cornerRadius").is_none());
+}
+
+#[test]
+fn json_round_trips_rectangle_corner_radius() {
+    let input = r##"{"type":"rectangle","layer":"content","x":1,"y":2,"width":10,"height":5,"cornerRadius":2.5,"fill":"#FFFFFF"}"##;
+    let rectangle: Object = serde_json::from_str(input).expect("rounded rectangle");
+    assert!(matches!(&rectangle, Object::Rectangle(rect) if rect.corner_radius == Some(2.5)));
+    assert_eq!(
+        serde_json::to_value(rectangle).expect("serialize")["cornerRadius"],
+        2.5
+    );
 }
 
 #[test]

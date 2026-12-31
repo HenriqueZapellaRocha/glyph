@@ -21,6 +21,7 @@ fn document() -> Document {
             y: 2.0,
             width: 10.0,
             height: 5.0,
+            corner_radius: None,
             fill: Some("#000000".into()),
             stroke: None,
         })],
@@ -47,6 +48,29 @@ fn rejects_unsupported_version_and_invalid_canvas() {
     let mut input = document();
     input.canvas.height = 0.0;
     assert_eq!(failure(input, &ImageAssets::new()).path, "canvas.height");
+}
+
+#[test]
+fn validates_corner_radius_against_shorter_side() {
+    for radius in [-1.0, 3.0, f64::NAN] {
+        let mut input = document();
+        let Object::Rectangle(rect) = &mut input.objects[0] else {
+            unreachable!()
+        };
+        rect.corner_radius = Some(radius);
+        assert_eq!(
+            failure(input, &ImageAssets::new()).path,
+            "objects[0].cornerRadius"
+        );
+    }
+    let mut input = document();
+    let Object::Rectangle(rect) = &mut input.objects[0] else {
+        unreachable!()
+    };
+    rect.corner_radius = Some(2.5);
+    Engine
+        .validate(input, &ImageAssets::new())
+        .expect("half shorter side is valid");
 }
 
 #[test]

@@ -2,10 +2,10 @@ use glyph_core::engine::{Backend, BackendError, ValidatedDocument};
 use glyph_core::ir::Object;
 use printpdf::{
     Color, Line, LinePoint, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage,
-    PdfParseErrorSeverity, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, WindingOrder,
-    XObjectTransform,
+    PdfParseErrorSeverity, PdfSaveOptions, Point, Pt, RawImage, Rgb, XObjectTransform,
 };
 
+mod shape;
 mod text;
 
 pub struct PdfBackend;
@@ -45,34 +45,32 @@ impl Backend for PdfBackend {
                     Object::Rectangle(rect) => {
                         if let Some(fill) = &rect.fill {
                             ops.push(Op::SetFillColor { col: color(fill)? });
+                            ops.push(shape::operation(rect, height, PaintMode::Fill)?);
                         }
                         if let Some(stroke) = &rect.stroke {
-                            ops.push(Op::SetOutlineColor {
-                                col: color(&stroke.color)?,
-                            });
-                            ops.push(Op::SetOutlineThickness {
-                                pt: mm(stroke.width)?.into(),
-                            });
-                        }
-                        let mode = match (rect.fill.is_some(), rect.stroke.is_some()) {
-                            (true, true) => PaintMode::FillStroke,
-                            (true, false) => PaintMode::Fill,
-                            (false, true) => PaintMode::Stroke,
-                            (false, false) => {
-                                ops.push(Op::RestoreGraphicsState);
-                                continue;
+                            if stroke.width >= rect.width.min(rect.height) {
+                                ops.push(Op::SetFillColor {
+                                    col: color(&stroke.color)?,
+                                });
+                                ops.push(shape::operation(rect, height, PaintMode::Fill)?);
+                            } else {
+                                let half = stroke.width / 2.0;
+                                let mut outline = rect.clone();
+                                outline.x += half;
+                                outline.y += half;
+                                outline.width -= stroke.width;
+                                outline.height -= stroke.width;
+                                outline.corner_radius =
+                                    rect.corner_radius.map(|radius| (radius - half).max(0.0));
+                                ops.push(Op::SetOutlineColor {
+                                    col: color(&stroke.color)?,
+                                });
+                                ops.push(Op::SetOutlineThickness {
+                                    pt: mm(stroke.width)?.into(),
+                                });
+                                ops.push(shape::operation(&outline, height, PaintMode::Stroke)?);
                             }
-                        };
-                        ops.push(Op::DrawRectangle {
-                            rectangle: Rect {
-                                x: mm(rect.x)?.into(),
-                                y: mm(height - rect.y - rect.height)?.into(),
-                                width: mm(rect.width)?.into(),
-                                height: mm(rect.height)?.into(),
-                                mode: Some(mode),
-                                winding_order: Some(WindingOrder::NonZero),
-                            },
-                        });
+                        }
                     }
                     Object::Line(line) => {
                         ops.push(Op::SetOutlineColor {

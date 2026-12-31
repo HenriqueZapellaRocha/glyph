@@ -25,6 +25,7 @@ pub(super) enum Content {
         height: u32,
         thickness: u32,
         color: &'static str,
+        rounding: u8,
     },
     Text(String),
     Graphic(Graphic),
@@ -80,6 +81,7 @@ impl Field {
                 height,
                 thickness,
                 color,
+                rounding,
             } => {
                 if self.reverse || self.font.is_some() || self.block.is_some() {
                     return Err(error("unsupported commands in ^GB field"));
@@ -91,6 +93,9 @@ impl Field {
                     y,
                     width: f64::from(width) / density,
                     height: f64::from(height) / density,
+                    corner_radius: (rounding > 0).then(|| {
+                        f64::from(rounding) / 8.0 * f64::from(width.min(height)) / (2.0 * density)
+                    }),
                     fill: filled.then(|| color.to_owned()),
                     stroke: (!filled).then(|| Stroke {
                         color: color.to_owned(),
@@ -136,7 +141,10 @@ impl Field {
                                     && rect.x <= x
                                     && rect.y <= y
                                     && rect.x + rect.width >= x + text_width
-                                    && rect.y + rect.height >= y + text_height)
+                                    && rect.y + rect.height >= y + text_height
+                                    && rect.corner_radius.is_none_or(|radius|
+                                        (x >= rect.x + radius && x + text_width <= rect.x + rect.width - radius)
+                                        || (y >= rect.y + radius && y + text_height <= rect.y + rect.height - radius)))
                         });
                     if !covered {
                         return Err(error(

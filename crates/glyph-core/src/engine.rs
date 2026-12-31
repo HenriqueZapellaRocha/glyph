@@ -180,6 +180,16 @@ fn validate_document(document: &Document, images: &ImageAssets) -> Result<(), Va
         match object {
             Object::Rectangle(value) => {
                 bounds(value.x, value.y, value.width, value.height, &path)?;
+                if let Some(radius) = value.corner_radius
+                    && (!radius.is_finite()
+                        || radius < 0.0
+                        || radius > value.width.min(value.height) / 2.0)
+                {
+                    return Err(invalid(
+                        format!("{path}.cornerRadius"),
+                        "must be finite and between zero and half the shorter side",
+                    ));
+                }
                 if value
                     .fill
                     .as_ref()

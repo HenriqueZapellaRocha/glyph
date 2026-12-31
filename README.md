@@ -14,7 +14,7 @@ Glyph converts supported inputs into a positioned intermediate representation an
 | `glyph-frontend-zpl` | ZPL input and conversion to Glyph IR |
 | `glyph-cli` | JSON or ZPL input, image assets, format selection and file output |
 
-Backends depend on `glyph-core` and register themselves with `inventory`. The CLI links the official backends and selects one by its registered format name. The engine receives only a `Backend` implementation.
+The PDF and ZPL adapters in this workspace are the initial implementations shipped with Glyph. New format adapters belong in independent Rust projects, not in pull requests that add crates to this repository. An application adds the adapters it needs as Cargo dependencies and links them when it is compiled. The engine receives only a `Backend` implementation.
 
 ## Glyph architecture
 
@@ -39,6 +39,20 @@ flowchart LR
 
 The arrows from the CLI show the current executable path. A Rust application can also construct a `Document`, choose a backend instance, and call `Engine::compile` directly; it does not need the CLI or the registry.
 
+### Extending Glyph outside this repository
+
+Develop new frontends and backends in separate repositories that depend on `glyph-core`. Do not add new format crates to this workspace through pull requests. The application that uses them declares the desired crates as dependencies, then compiles them together with `glyph-core`. This is Rust linking at build time, not runtime plugin loading. The bundled `glyph-cli` contains only the adapters declared in its own `Cargo.toml`; installing another crate does not extend an existing CLI binary.
+
+```mermaid
+flowchart LR
+    core["glyph-core"] --> host["Application crate"]
+    frontend["External frontend crate"] --> host
+    backend["External backend crate"] --> host
+    host --> binary["Compiled application"]
+```
+
+An external backend can register with `inventory` for lookup by format name in that application, or the application can pass a backend instance directly to `Engine::compile`. There is no shared frontend registry today: the application calls its chosen frontend to produce Glyph IR. A frontend can also write Glyph JSON for the bundled CLI when one of its compiled-in backends is sufficient.
+
 ### Components and boundaries
 
 | Component | Responsibility |
@@ -50,7 +64,7 @@ The arrows from the CLI show the current executable path. A Rust application can
 | Registry (`glyph-core`) | Find a backend by format name among crates linked into an application. This is a convenience for applications such as the CLI. |
 | `glyph-cli` | Read Glyph JSON or ZPL and PNG assets, select a linked backend with `--to`, call the engine, and write the result. |
 
-The IR is a **document IR**, not a layout engine. A frontend must resolve source-specific concepts such as CSS layout, printer commands, or page coordinates before creating objects. The engine checks the resulting document; it does not decide where objects belong. Coordinates and dimensions are in millimeters. Layers draw from back to front in `layers` order, and objects in the same layer draw in `objects` order. An image object's `asset` is an ID; the PNG bytes are supplied separately through `ImageAssets`.
+The IR is a **document IR**, not a layout engine. A frontend must resolve source-specific concepts such as CSS layout, printer commands, or page coordinates before creating objects. The engine checks the resulting document; it does not decide where objects belong. Coordinates and dimensions are in millimeters. A rectangle may specify `cornerRadius` in millimeters, up to half its shorter side. Layers draw from back to front in `layers` order, and objects in the same layer draw in `objects` order. An image object's `asset` is an ID; the PNG bytes are supplied separately through `ImageAssets`.
 
 The IR's `version` field currently accepts `1`. Its object enum includes barcodes, but the current PDF and ZPL backends return an error for them. Shared validation does not imply that every backend supports every object or style. See [current format support](#current-format-support).
 
@@ -70,7 +84,7 @@ Registry lookup discovers backends linked when the application is built; it does
 
 #### Add a backend
 
-1. Create a crate such as `crates/glyph-backend-svg`, add it to the workspace, and depend on `glyph-core`. Add `inventory = "0.3"` if the application should select it by name.
+1. Create a separate project, for example `glyph-backend-svg`, and depend on `glyph-core`. Add `inventory = "0.3"` if an application should select it by name.
 2. Implement `glyph_core::engine::Backend`. Iterate through `scene.layers()` and `scene.objects_in_layer(layer)` to preserve drawing order. Use `scene.document()` for the canvas and `scene.image_bytes(image)` for supplied PNG data. Return `BackendError` for unsupported features or failed conversion.
 3. Register a factory if you want lookup by format name. This is a skeleton; replace `todo!()` with the format's rendering logic:
 
@@ -94,8 +108,8 @@ Registry lookup discovers backends linked when the application is built; it does
    }
    ```
 
-4. Link the new crate in the executable that needs it, for example with `use glyph_backend_svg as _;` in `glyph-cli`, and add the crate to that executable's dependencies. A registry entry in an unlinked crate is unavailable at runtime. The CLI currently links only PDF and ZPL; its usage text also needs updating if you add a format there.
-5. Add tests for drawing order, unit conversion, images, unsupported features, and the executable's format lookup. The [existing backends](crates/) show how they handle these cases.
+4. In your own application crate, add `glyph-backend-svg` as a Cargo dependency and link it, for example with `use glyph_backend_svg as _;` before calling `backend_for("svg")`. A registration in an unlinked crate is unavailable to the binary. The bundled `glyph-cli` remains limited to its compiled-in formats.
+5. Keep tests for drawing order, unit conversion, images, unsupported features, and application lookup in the adapter or application project. The [bundled backends](crates/) show how they handle these cases.
 
 If the caller already has a backend instance, registration is optional: pass `&SvgBackend` directly to `Engine::compile`.
 
@@ -109,10 +123,10 @@ The CLI reads Glyph JSON directly through Serde by default. With `--from zpl`, i
 
 #### Add a frontend
 
-1. Put the parser and source-specific layout work in its own crate or application. Convert source coordinates, text layout, drawing order, and image references into the existing IR types in `glyph_core::ir`.
+1. Create a separate project for the parser and source-specific layout work; depend on `glyph-core`. Convert source coordinates, text layout, drawing order, and image references into the existing IR types in `glyph_core::ir`.
 2. Build a `Document` with `version: 1`, a millimeter `Canvas`, layers, and positioned objects. Give each object an existing layer ID. Supply PNG bytes for every `Image::asset` ID in an `ImageAssets` map.
-3. Choose an integration path: serialize the document as Glyph JSON and invoke the CLI with `--asset id=path`, or call `Engine::compile(document, &images, &backend)` from Rust. The latter also permits a backend selected through `backend_for(format)` if its crate is linked.
-4. Test that source input maps to the intended IR, then test a complete conversion through at least one backend. Treat unsupported source features explicitly instead of silently assigning them an approximate meaning.
+3. In your own application, call the frontend and then `Engine::compile(document, &images, &backend)` with a backend linked into that application. Alternatively, serialize Glyph JSON and invoke the bundled CLI with `--asset id=path` when one of its built-in backends is sufficient. A backend selected through `backend_for(format)` must also be linked into the application that calls it.
+4. Test source-to-IR mapping and a complete conversion in the frontend or application project. Treat unsupported source features explicitly instead of silently assigning them an approximate meaning.
 
 Keep source-specific fields and layout rules in the frontend. Add a field to the shared IR only when it expresses a document concept that backends can interpret independently of the source format.
 
@@ -310,7 +324,7 @@ cargo run -p glyph-cli -- label.json --to pdf --output label.pdf --asset compass
 
 ![Wayfinder PDF preview](docs/wayfinder-preview.png)
 
-The embedded Archivo Narrow Bold font is an open substitute for the Zebra font. Exact glyph shapes can differ between the two outputs. Barcodes and PDF justified text currently return explicit errors, so they are outside this working example.
+The embedded Archivo Narrow Bold font is an open substitute for the Zebra font. The PDF backend uses font 0's character-cell baseline for top-left text, including rotated text, but exact glyph shapes can still differ between the two outputs. Barcodes and PDF justified text currently return explicit errors, so they are outside this working example.
 
 ## Read ZPL into Glyph
 
@@ -320,17 +334,19 @@ The CLI accepts ZPL input with `--from zpl`. This converts supported commands in
 cargo run -p glyph-cli -- docs/wayfinder.zpl --from zpl --to pdf --output converted.pdf
 ```
 
+The progressive price label used in the frontend tests can also be converted with `cargo run -p glyph-cli -- crates/glyph-frontend-zpl/tests/fixtures/progressive-price.zpl --from zpl --to pdf --output price.pdf`.
+
 Input coordinates use 8 dots per millimeter by default. For another printer density, pass `--dots-per-mm <number>` with `--from zpl`. The frontend creates PNG assets from uncompressed hexadecimal `^GFA` fields, so this command does not need `--asset` for graphics embedded in the ZPL.
 
-The initial parser accepts `^XA`, `^XZ`, `^PW`, `^LL`, `^CI28`, `^FO`, `^FT`, `^GB`, `^A0`, `^FB`, `^FR`, `^FH_`, `^FD`, `^FS`, and uncompressed `^GFA`. It also accepts `^FX` comments and the printer settings `^MMT`, `^PQ` for one copy, `^LH0,0`, `^LT0`, and `^LS0`. Other commands return an error. ZPL objects become a single IR layer in source order; source layers and the exact original font cannot be recovered from printer commands. `^FR` is supported only for unrotated top-left text over a preceding black rectangle that covers the field; other reverse-print layouts return an error because the IR cannot reproduce their effect yet.
+The initial parser accepts `^XA`, `^XZ`, `^PW`, `^LL`, `^CI28`, `^FO`, `^FT`, `^GB` with rounding from 0 to 8, `^A0`, `^FB`, `^FR`, `^FH_`, `^FD`, `^FS`, and uncompressed `^GFA`. It also accepts `^FW` as the default orientation, `^FX` comments, and the printer settings `^MMT`, `^MTT` or `^MTD`, `^PR` with a valid print speed, `^PQ` for one copy, `^LH0,0`, `^LT0`, and `^LS0`. A `^FX` comment ends at the next caret command; writing `^FD` inside its text starts a real field command. Other unsupported commands return an error. ZPL objects become a single IR layer in source order; source layers and the exact original font cannot be recovered from printer commands. `^FR` is supported for unrotated top-left text over a preceding black rectangle whose solid area covers the field. Other reverse-print layouts return an error.
 
 ## Current format support
 
-Both backends produce rectangles, lines, text and PNG images. ZPL converts PNG images to monochrome `^GFA` graphics, supports black and white colors and horizontal or vertical lines, and uses 8 dots per millimeter by default. White ZPL text uses reverse printing over a dark background. ZPL supports the IR's baseline and last-line-baseline text origins, right-angle rotation, separate font width and text block options. PDF supports the same text origins and right-angle rotations, separate font width, explicit lines and left, center or right block alignment. Text with `layout.fontFace: "sans_bold_condensed"` uses ZPL font 0 and embeds Archivo Narrow Bold in PDF. Other PDF text uses built-in Helvetica. PDF justified text and barcodes return explicit errors.
+Both backends produce rectangles, lines, text and PNG images. Rectangle dimensions include the stroke; PDF draws rectangle strokes inside those bounds so boxes touching a page edge remain visible. ZPL converts PNG images to monochrome `^GFA` graphics, supports black and white colors and horizontal or vertical lines, and uses 8 dots per millimeter by default. White ZPL text uses reverse printing over a dark background. ZPL supports the IR's baseline and last-line-baseline text origins, right-angle rotation, separate font width and text block options. PDF supports the same text origins and right-angle rotations, separate font width, explicit lines and left, center or right block alignment. Text with `layout.fontFace: "sans_bold_condensed"` uses ZPL font 0 and embeds Archivo Narrow Bold in PDF. Other PDF text uses built-in Helvetica. PDF justified text and barcodes return explicit errors.
 
 ## Verification
 
-Run unit and CLI integration tests with `cargo test --workspace`. Run static checks with `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
+Run unit and CLI integration tests with `cargo test --workspace`. Run static checks with `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## License
 

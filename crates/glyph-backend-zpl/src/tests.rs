@@ -36,6 +36,7 @@ fn generates_zpl_for_filled_and_stroked_rectangles() {
         y: 2.0,
         width: 3.0,
         height: 4.0,
+        corner_radius: None,
         fill: Some("#FFFFFF".into()),
         stroke: Some(Stroke {
             color: "#000000".into(),
@@ -47,6 +48,22 @@ fn generates_zpl_for_filled_and_stroked_rectangles() {
     assert!(output.contains("^FO8,16^GB24,32,24,W^FS"));
     assert!(output.contains("^FO8,16^GB24,32,4,B^FS"));
     assert!(output.ends_with("^XZ\n"));
+}
+
+#[test]
+fn emits_rounded_gb_for_corner_radius() {
+    let output = render(vec![Object::Rectangle(Rectangle {
+        layer: "main".into(),
+        x: 1.0,
+        y: 2.0,
+        width: 47.25,
+        height: 7.5,
+        corner_radius: Some(3.75),
+        fill: Some("#000000".into()),
+        stroke: None,
+    })])
+    .expect("rounded ZPL");
+    assert!(output.contains("^FO8,16^GB378,60,60,B,8^FS"));
 }
 
 #[test]
@@ -138,6 +155,7 @@ fn vertical_line_and_layers_follow_drawing_order() {
         y: 1.0,
         width: 4.0,
         height: 4.0,
+        corner_radius: None,
         fill: Some("#FFFFFF".into()),
         stroke: None,
     }));
@@ -256,6 +274,7 @@ fn rejects_invalid_printer_density_and_unrepresentable_color() {
         y: 0.0,
         width: 10.0,
         height: 10.0,
+        corner_radius: None,
         fill: Some("#FF0000".into()),
         stroke: None,
     });
