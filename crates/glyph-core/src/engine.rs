@@ -162,11 +162,9 @@ fn stroke(stroke: &Stroke, path: &str) -> Result<(), ValidationError> {
 
 fn wrap_text(document: &mut Document) -> Result<(), ValidationError> {
     for (index, object) in document.objects.iter_mut().enumerate() {
-        if let Object::Text(text) = object
-            && let Some(value) = text::wrap(text)
-                .map_err(|message| invalid(format!("objects[{index}].value"), message))?
-        {
-            text.value = value;
+        if let Object::Text(text) = object {
+            text::wrap(text)
+                .map_err(|message| invalid(format!("objects[{index}].value"), message))?;
         }
     }
     Ok(())
