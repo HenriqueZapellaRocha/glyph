@@ -1,14 +1,15 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::ir::{
-    Barcode, BarcodeFormat, Canvas, Image, Line, Rectangle, Text, TextAlign, TextBlock, TextLayout,
-    TextOrigin, Unit,
+    Barcode, BarcodeFormat, Canvas, Image, Line, Rectangle, Text, TextAlign, TextBlock, TextFont,
+    TextLayout, TextOrigin, Unit,
 };
 
 fn document() -> Document {
     Document {
-        version: 1,
+        version: 2,
         canvas: Canvas {
             width: 100.0,
             height: 50.0,
@@ -37,9 +38,11 @@ fn failure(document: Document, images: &ImageAssets) -> ValidationError {
 
 #[test]
 fn rejects_unsupported_version_and_invalid_canvas() {
-    let mut input = document();
-    input.version = 2;
-    assert_eq!(failure(input, &ImageAssets::new()).path, "version");
+    for version in [1, 3] {
+        let mut input = document();
+        input.version = version;
+        assert_eq!(failure(input, &ImageAssets::new()).path, "version");
+    }
 
     let mut input = document();
     input.canvas.width = f64::NAN;
@@ -205,6 +208,7 @@ fn rejects_invalid_text_layout_values() {
             rotation_degrees: 45,
             font_face: None,
             font_width: Some(3.0),
+            letter_widths: None,
             block: Some(TextBlock {
                 max_lines: 2,
                 line_spacing: 0.0,
@@ -250,6 +254,180 @@ fn rejects_invalid_text_layout_values() {
         failure(input, &ImageAssets::new()).path,
         "objects[0].layout.block.lineSpacing"
     );
+}
+
+/// Letters are 6 mm wide, except `É`, which is 5 mm. Spaces are 2 mm wide.
+fn text_block(value: &str, width: f64, max_lines: u16) -> Text {
+    Text {
+        layer: "base".into(),
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: 10.0,
+        value: value.into(),
+        font_size: 10.0,
+        color: "#000000".into(),
+        layout: Some(TextLayout {
+            origin: TextOrigin::TopLeft,
+            rotation_degrees: 0,
+            font_face: None,
+            font_width: None,
+            letter_widths: Some(BTreeMap::from([
+                ('A', 6.0),
+                ('R', 6.0),
+                ('É', 5.0),
+                (' ', 2.0),
+                ('\u{a0}', 2.0),
+            ])),
+            block: Some(TextBlock {
+                max_lines,
+                line_spacing: 0.0,
+                align: TextAlign::Left,
+            }),
+        }),
+    }
+}
+
+fn layout(text: &mut Text) -> &mut TextLayout {
+    text.layout.as_mut().expect("layout")
+}
+
+/// Runs the engine and returns the text that a backend receives.
+fn received_text(text: Text) -> Result<String, ValidationError> {
+    struct TextBackend;
+
+    impl Backend for TextBackend {
+        fn render(&self, scene: &ValidatedDocument<'_>) -> Result<Vec<u8>, BackendError> {
+            let Object::Text(text) = &scene.document().objects[1] else {
+                panic!("text expected")
+            };
+            Ok(text.value.clone().into_bytes())
+        }
+    }
+
+    let mut input = document();
+    input.objects.push(Object::Text(text));
+    match Engine.compile(input, &ImageAssets::new(), &TextBackend) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).expect("UTF-8 text")),
+        Err(GlyphError::Validation(error)) => Err(error),
+        Err(GlyphError::Backend(error)) => panic!("unexpected backend error: {error}"),
+    }
+}
+
+#[track_caller]
+fn assert_received(text: Text, expected: &str) {
+    assert_eq!(received_text(text).expect("valid text"), expected);
+}
+
+#[track_caller]
+fn assert_rejected(text: Text, message: &str) {
+    let error = received_text(text).expect_err("text does not fit");
+    assert_eq!(error.path, "objects[1].value");
+    assert_eq!(error.message, message);
+}
+
+#[test]
+fn text_breaks_between_words_and_fills_each_line() {
+    // "A A A" is 22 mm wide and "A A A A" is 30 mm.
+    assert_received(text_block("A A A A A", 29.9, 2), "A A A\nA A");
+    assert_received(text_block("A A A A", 30.0, 1), "A A A A");
+}
+
+#[test]
+fn each_letter_uses_the_width_sent_by_the_frontend() {
+    assert_received(text_block("ÉÉ ÉÉ", 22.0, 1), "ÉÉ ÉÉ");
+    assert_received(text_block("AA AA", 22.0, 2), "AA\nAA");
+}
+
+#[test]
+fn only_letter_widths_decide_where_text_breaks() {
+    let mut text = text_block("AA AA", 26.0, 1);
+    text.font_size = 90.0;
+    layout(&mut text).font_width = Some(90.0);
+    layout(&mut text).font_face = Some(TextFont::SansBoldCondensed);
+    assert_received(text, "AA AA");
+}
+
+#[test]
+fn rounding_does_not_break_text_that_fits_exactly() {
+    // 0.1 + 0.2 is slightly more than 0.3 in floating point.
+    let mut text = text_block("AB", 0.3, 1);
+    layout(&mut text).letter_widths = Some(BTreeMap::from([('A', 0.1), ('B', 0.2)]));
+    assert_received(text, "AB");
+}
+
+#[test]
+fn typed_line_breaks_are_kept_except_at_the_end() {
+    assert_received(text_block("\nA\n\nA", 100.0, 4), "\nA\n\nA");
+    assert_received(text_block("AA AA\nA", 20.0, 3), "AA\nAA\nA");
+    assert_received(text_block("A\n\n", 100.0, 1), "A");
+    assert_received(text_block("", 10.0, 1), "");
+}
+
+#[test]
+fn spaces_are_kept_inside_lines_and_dropped_at_breaks() {
+    assert_received(text_block(" A  A ", 100.0, 1), " A  A ");
+    assert_received(text_block("AA   AA", 20.0, 2), "AA\nAA");
+    // Spaces beside a word never push it to another line or create an empty one.
+    assert_received(text_block("AA   ", 14.0, 1), "AA");
+    assert_received(text_block("   AA", 14.0, 1), "AA");
+    assert_received(text_block("     ", 5.0, 1), "");
+}
+
+#[test]
+fn non_breaking_space_keeps_words_together() {
+    assert_received(text_block("A R\u{a0}R", 20.0, 2), "A\nR\u{a0}R");
+}
+
+#[test]
+fn text_that_cannot_fit_is_rejected() {
+    let too_wide = "has a word wider than the text width";
+    assert_rejected(text_block("AAA", 15.0, 5), too_wide);
+    assert_rejected(text_block("A AAA A", 15.0, 5), too_wide);
+
+    let too_long = "needs more lines than maxLines";
+    assert_rejected(text_block("AA AA AA", 20.0, 2), too_long);
+    assert_rejected(text_block("A\nA\nA", 20.0, 2), too_long);
+
+    assert_rejected(
+        text_block("A 漢", 100.0, 1),
+        "has a character missing from letterWidths",
+    );
+}
+
+#[test]
+fn text_without_letter_widths_or_block_is_neither_checked_nor_changed() {
+    let value = "AAAAAA AAA\n漢\n";
+    let complete = text_block(value, 1.0, 1);
+
+    let mut text = complete.clone();
+    layout(&mut text).letter_widths = None;
+    assert_received(text, value);
+
+    let mut text = complete.clone();
+    layout(&mut text).block = None;
+    assert_received(text, value);
+
+    let mut text = complete;
+    text.layout = None;
+    assert_received(text, value);
+}
+
+#[test]
+fn justified_text_is_left_to_the_backend() {
+    let mut text = text_block("AA AA", 20.0, 1);
+    layout(&mut text).block.as_mut().expect("block").align = TextAlign::Justify;
+    assert_received(text, "AA AA");
+}
+
+#[test]
+fn rejects_invalid_letter_widths() {
+    for width in [-1.0, f64::NAN, f64::INFINITY] {
+        let mut text = text_block("A", 10.0, 1);
+        layout(&mut text).letter_widths = Some(BTreeMap::from([('A', width)]));
+        let error = received_text(text).expect_err("invalid width");
+        assert_eq!(error.path, "objects[1].layout.letterWidths");
+    }
 }
 
 #[test]

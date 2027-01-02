@@ -177,7 +177,7 @@ pub(super) fn parse(input: &str, density: f64) -> Result<(Document, ImageAssets)
     let height = page_height.ok_or_else(|| error("ZPL is missing ^LL"))?;
     Ok((
         Document {
-            version: 1,
+            version: 2,
             canvas: Canvas {
                 width: f64::from(width) / density,
                 height: f64::from(height) / density,

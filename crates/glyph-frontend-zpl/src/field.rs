@@ -168,6 +168,7 @@ impl Field {
                         font_face: Some(TextFont::SansBoldCondensed),
                         font_width: (font.width != font.height)
                             .then_some(f64::from(font.width) / density),
+                        letter_widths: None,
                         block: self.block.map(|block| TextBlock {
                             max_lines: block.max_lines,
                             line_spacing: f64::from(block.spacing) / density,

@@ -124,7 +124,7 @@ The CLI reads Glyph JSON directly through Serde by default. With `--from zpl`, i
 #### Add a frontend
 
 1. Create a separate project for the parser and source-specific layout work; depend on `glyph-core`. Convert source coordinates, text layout, drawing order, and image references into the existing IR types in `glyph_core::ir`.
-2. Build a `Document` with `version: 1`, a millimeter `Canvas`, layers, and positioned objects. Give each object an existing layer ID. Supply PNG bytes for every `Image::asset` ID in an `ImageAssets` map.
+2. Build a `Document` with `version: 2`, a millimeter `Canvas`, layers, and positioned objects. Give each object an existing layer ID. Supply PNG bytes for every `Image::asset` ID in an `ImageAssets` map.
 3. In your own application, call the frontend and then `Engine::compile(document, &images, &backend)` with a backend linked into that application. Alternatively, serialize Glyph JSON and invoke the bundled CLI with `--asset id=path` when one of its built-in backends is sufficient. A backend selected through `backend_for(format)` must also be linked into the application that calls it.
 4. Test source-to-IR mapping and a complete conversion in the frontend or application project. Treat unsupported source features explicitly instead of silently assigning them an approximate meaning.
 
@@ -140,7 +140,7 @@ The complete source is also available as [label.json](label.json). The `compass`
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "canvas": { "width": 100, "height": 60, "unit": "mm" },
   "layers": [
     { "id": "base" },
@@ -343,6 +343,8 @@ The initial parser accepts `^XA`, `^XZ`, `^PW`, `^LL`, `^CI28`, `^FO`, `^FT`, `^
 ## Current format support
 
 Both backends produce rectangles, lines, text and PNG images. Rectangle dimensions include the stroke; PDF draws rectangle strokes inside those bounds so boxes touching a page edge remain visible. ZPL converts PNG images to monochrome `^GFA` graphics, supports black and white colors and horizontal or vertical lines, and uses 8 dots per millimeter by default. White ZPL text uses reverse printing over a dark background. ZPL supports the IR's baseline and last-line-baseline text origins, right-angle rotation, separate font width and text block options. PDF supports the same text origins and right-angle rotations, separate font width, explicit lines and left, center or right block alignment. Text with `layout.fontFace: "sans_bold_condensed"` uses ZPL font 0 and embeds Archivo Narrow Bold in PDF. Other PDF text uses built-in Helvetica. PDF justified text and barcodes return explicit errors.
+
+A frontend can send `layout.letterWidths`, the width in millimeters of each character it uses. With it and a `block`, `glyph-core` breaks the lines between words before any backend runs, and rejects text that does not fit. Without it, fitting the text is up to the frontend.
 
 ## Verification
 

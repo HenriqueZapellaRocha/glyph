@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const LABEL: &str = r##"{
-  "version": 1,
+  "version": 2,
   "canvas": {"width": 100, "height": 50, "unit": "mm"},
   "layers": [{"id": "content"}],
   "objects": [
@@ -90,7 +90,7 @@ fn png_asset_reaches_pdf_backend_and_missing_asset_fails() {
     let png = directory.path().join("logo.png");
     let output = directory.path().join("image.pdf");
     let document = r#"{
-      "version": 1,
+      "version": 2,
       "canvas": {"width": 40, "height": 30, "unit": "mm"},
       "layers": [{"id": "content"}],
       "objects": [{"type": "image", "layer": "content", "x": 2, "y": 3,

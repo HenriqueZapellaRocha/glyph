@@ -8,7 +8,7 @@ use printpdf::PdfFontHandle;
 
 fn document(objects: Vec<Object>) -> Document {
     Document {
-        version: 1,
+        version: 2,
         canvas: Canvas {
             width: 100.0,
             height: 50.0,
@@ -274,6 +274,7 @@ fn rotated_text_keeps_baseline_direction_and_width_scale() {
             rotation_degrees: 270,
             font_face: None,
             font_width: Some(4.0),
+            letter_widths: None,
             block: Some(TextBlock {
                 max_lines: 1,
                 line_spacing: 0.0,
@@ -341,6 +342,7 @@ fn text_matrix_covers_every_right_angle_and_multiline_spacing() {
                 rotation_degrees: rotation,
                 font_face: None,
                 font_width: None,
+                letter_widths: None,
                 block: Some(TextBlock {
                     max_lines: 2,
                     line_spacing: 2.0,
@@ -398,6 +400,7 @@ fn top_left_font_zero_text_uses_its_character_cell_baseline() {
             rotation_degrees: 0,
             font_face: Some(TextFont::SansBoldCondensed),
             font_width: None,
+            letter_widths: None,
             block: None,
         }),
     });
@@ -435,6 +438,7 @@ fn condensed_bold_font_is_embedded_with_requested_width() {
             rotation_degrees: 270,
             font_face: Some(TextFont::SansBoldCondensed),
             font_width: Some(8.25),
+            letter_widths: None,
             block: Some(TextBlock {
                 max_lines: 1,
                 line_spacing: 0.0,
@@ -485,6 +489,7 @@ fn last_line_baseline_places_first_line_before_reserved_block_lines() {
             rotation_degrees: 270,
             font_face: None,
             font_width: None,
+            letter_widths: None,
             block: Some(TextBlock {
                 max_lines: 3,
                 line_spacing: 0.75,

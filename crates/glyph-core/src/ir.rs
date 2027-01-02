@@ -1,5 +1,7 @@
 //! Representation exchanged between Glyph frontends and backends.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +105,12 @@ pub struct TextLayout {
     pub font_face: Option<TextFont>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_width: Option<f64>,
+    /// Width in millimeters of each character in the value, measured by the frontend.
+    ///
+    /// With it, the engine breaks the lines of `block` and rejects text that does not fit.
+    /// Without it, the engine does not check whether the text fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_widths: Option<BTreeMap<char, f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<TextBlock>,
 }

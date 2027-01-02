@@ -6,7 +6,7 @@ use glyph_core::ir::{
 
 fn document(objects: Vec<Object>) -> Document {
     Document {
-        version: 1,
+        version: 2,
         canvas: Canvas {
             width: 100.0,
             height: 50.0,
