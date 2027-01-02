@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn json_uses_explicit_object_types_and_field_names() {
     let input = r##"{
-        "version": 1,
+        "version": 2,
         "canvas": {"width": 100, "height": 50, "unit": "mm"},
         "layers": [{"id": "content"}],
         "objects": [
@@ -45,6 +45,29 @@ fn json_round_trips_rectangle_corner_radius() {
     assert_eq!(
         serde_json::to_value(rectangle).expect("serialize")["cornerRadius"],
         2.5
+    );
+}
+
+#[test]
+fn json_round_trips_optional_letter_widths() {
+    let input = r#"{"origin":"top_left","rotationDegrees":0,"letterWidths":{"É":2.5," ":1.25}}"#;
+    let layout: TextLayout = serde_json::from_str(input).expect("letter widths");
+    assert_eq!(
+        layout.letter_widths,
+        Some(BTreeMap::from([('É', 2.5), (' ', 1.25)]))
+    );
+    assert_eq!(
+        serde_json::to_value(&layout).expect("serialize"),
+        serde_json::from_str::<serde_json::Value>(input).expect("JSON")
+    );
+
+    let input = r#"{"origin":"top_left","rotationDegrees":0}"#;
+    let layout: TextLayout = serde_json::from_str(input).expect("no letter widths");
+    assert!(layout.letter_widths.is_none());
+    assert!(
+        !serde_json::to_string(&layout)
+            .expect("serialize")
+            .contains("letterWidths")
     );
 }
 

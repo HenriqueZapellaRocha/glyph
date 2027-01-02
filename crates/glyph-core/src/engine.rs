@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::ir::{Document, Image, Layer, Object, Stroke};
+use crate::text;
 
 /// PNG image data indexed by the IDs used in `Image::asset`.
 pub type ImageAssets = HashMap<String, Vec<u8>>;
@@ -48,12 +49,14 @@ impl<'a> ValidatedDocument<'a> {
 pub struct Engine;
 
 impl Engine {
+    /// Checks the document and adds the line breaks that its text needs to fit.
     pub fn validate<'a>(
         &self,
-        document: Document,
+        mut document: Document,
         images: &'a ImageAssets,
     ) -> Result<ValidatedDocument<'a>, ValidationError> {
         validate_document(&document, images)?;
+        wrap_text(&mut document)?;
         Ok(ValidatedDocument { document, images })
     }
 
@@ -157,8 +160,20 @@ fn stroke(stroke: &Stroke, path: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+fn wrap_text(document: &mut Document) -> Result<(), ValidationError> {
+    for (index, object) in document.objects.iter_mut().enumerate() {
+        if let Object::Text(text) = object
+            && let Some(value) = text::wrap(text)
+                .map_err(|message| invalid(format!("objects[{index}].value"), message))?
+        {
+            text.value = value;
+        }
+    }
+    Ok(())
+}
+
 fn validate_document(document: &Document, images: &ImageAssets) -> Result<(), ValidationError> {
-    if document.version != 1 {
+    if document.version != 2 {
         return Err(invalid("version", "unsupported Glyph IR version"));
     }
     positive(document.canvas.width, "canvas.width")?;
@@ -216,6 +231,16 @@ fn validate_document(document: &Document, images: &ImageAssets) -> Result<(), Va
                     }
                     if let Some(font_width) = layout.font_width {
                         positive(font_width, format!("{path}.layout.fontWidth"))?;
+                    }
+                    if let Some(widths) = &layout.letter_widths
+                        && widths
+                            .values()
+                            .any(|width| !width.is_finite() || *width < 0.0)
+                    {
+                        return Err(invalid(
+                            format!("{path}.layout.letterWidths"),
+                            "must be finite numbers greater than or equal to zero",
+                        ));
                     }
                     if let Some(block) = &layout.block {
                         if block.max_lines == 0 {
