@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-backend-pdf"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glyph-core",
  "inventory",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-backend-zpl"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glyph-core",
  "image",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glyph-backend-pdf",
  "glyph-backend-zpl",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "inventory",
  "serde",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-frontend-zpl"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "glyph-core",
  "png",

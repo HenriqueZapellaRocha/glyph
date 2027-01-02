@@ -7,3 +7,6 @@ members = [
     "crates/glyph-cli",
 ]
 resolver = "3"
+
+[workspace.package]
+version = "1.0.0"
